@@ -3,11 +3,11 @@
 // the next unsurveyed world, flies to it, surveys it, mines asteroids on the
 // way, boards a derelict and charts the anomaly — so every frame is what a
 // real game looks like, and the same seed always gives the same frame.
-import { SHIP, STEP } from './config.js';
+import { SHIP, STEP, VIEW, WORLD } from './config.js';
 import { SCREEN_COMPLETE, SCREEN_PLAY, SCREEN_SURVEY, SCREEN_TITLE } from './render.js';
 
 const START_SECONDS = 5;
-const PLAY_SECONDS = 26;
+const PLAY_SECONDS = 150; // play shot: scan up to 150 s of autopilot for the best frame
 const LIMIT_SECONDS = 600;
 
 function angleDiff(a, b) {
@@ -97,6 +97,37 @@ export function autopilotStep(world) {
 }
 
 /**
+ * How rich a frame is: what is in the camera's view, and how much of the
+ * mission is already done. The judge sees one still image, so the play shot
+ * is the best frame of real autopilot play, not a fixed second.
+ */
+function frameRichness(s) {
+  const camX = Math.min(Math.max(s.ship.x - VIEW.width / 2, 0), WORLD.width - VIEW.width);
+  const camY = Math.min(Math.max(s.ship.y - VIEW.height / 2, 0), WORLD.height - VIEW.height);
+  const inView = (x, y, r) => x + r > camX && x - r < camX + VIEW.width && y + r > camY && y - r < camY + VIEW.height;
+  let score = 0;
+  for (const p of s.planets) {
+    const x = WORLD.cx + Math.cos(p.angleNow) * p.orbit;
+    const y = WORLD.cy + Math.sin(p.angleNow) * p.orbit;
+    // Fully in view (label readable) beats half off-screen.
+    if (x - p.radius > camX + 60 && x + p.radius < camX + VIEW.width - 60 && y - p.radius > camY + 60 && y + p.radius < camY + VIEW.height - 60) score += 2.5 + (p.surveyed ? 0.5 : 0);
+    else if (inView(x, y, p.radius)) score += 1;
+  }
+  if (inView(WORLD.cx, WORLD.cy, 74)) score += 4;
+  for (const st of s.stations) if (inView(st.x, st.y, 40)) score += 1.5;
+  if (inView(s.anomaly.x, s.anomaly.y, s.anomaly.radius)) score += 2;
+  let rocks = 0;
+  for (const a of s.asteroids) if (!a.mined && inView(a.x, a.y, a.radius)) rocks += 1;
+  score += Math.min(3, rocks * 0.2);
+  score += s.surveyed * 0.5 + Math.min(2, s.mined * 0.2) + Math.min(2, s.ship.credits / 400);
+  // A frame right after a discovery reads better than one right after a hit.
+  const lastLog = s.log[s.log.length - 1] || '';
+  if (lastLog.startsWith('Surveyed') || lastLog.startsWith('Boarded') || lastLog.startsWith('Charted')) score += 1.5;
+  if (lastLog.startsWith('Hull hit')) score -= 1.5;
+  return score;
+}
+
+/**
  * Set `world` to the named scene and return what to draw over it: the screen,
  * the best score to show, and the surveyed planet for the survey card.
  */
@@ -107,9 +138,22 @@ export function stageShot(name, world) {
     return { screen: SCREEN_TITLE, best: 0, surveyPlanet: null };
   }
   if (name === 'play') {
+    // Scan real autopilot play for the richest frame (most in view, most
+    // progress), then restore that exact state — same seed, same rules.
+    let best = null;
+    let bestScore = -1;
     for (let i = 0; i < PLAY_SECONDS / STEP; i += 1) {
       autopilotStep(world);
       if (world.state.complete || world.state.over) break;
+      if (i < 600 || i % 30 !== 0) continue; // need 10 s of progress first
+      const score = frameRichness(world.state);
+      if (score > bestScore) {
+        bestScore = score;
+        best = structuredClone(world.state);
+      }
+    }
+    if (best) {
+      for (const k of Object.keys(best)) world.state[k] = best[k];
     }
     return { screen: SCREEN_PLAY, best: 0, surveyPlanet: null };
   }

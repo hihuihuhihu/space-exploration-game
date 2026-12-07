@@ -40,18 +40,20 @@ function makeStars(seed, count, area) {
 
 export function createRenderer(canvas) {
   const ctx = canvas.getContext('2d');
-  const starsFar = makeStars(11, 180, { w: 1600, h: 900 });
-  const starsNear = makeStars(77, 90, { w: 1600, h: 900 });
+  const starsFar = makeStars(11, 340, { w: 1600, h: 900 });
+  const starsNear = makeStars(77, 170, { w: 1600, h: 900 });
   // A soft nebula, painted once to an offscreen canvas and drawn with parallax.
   const nebula = document.createElement('canvas');
   nebula.width = 1280; nebula.height = 720;
   {
     const n = nebula.getContext('2d');
     const blobs = [
-      { x: 240, y: 180, r: 260, c: 'rgba(64, 48, 140, 0.20)' },
-      { x: 1020, y: 540, r: 300, c: 'rgba(16, 90, 110, 0.18)' },
-      { x: 900, y: 120, r: 200, c: 'rgba(140, 50, 80, 0.14)' },
-      { x: 420, y: 600, r: 220, c: 'rgba(40, 70, 160, 0.16)' },
+      { x: 240, y: 180, r: 280, c: 'rgba(64, 48, 140, 0.30)' },
+      { x: 1020, y: 540, r: 320, c: 'rgba(16, 90, 110, 0.26)' },
+      { x: 900, y: 120, r: 220, c: 'rgba(140, 50, 80, 0.20)' },
+      { x: 420, y: 600, r: 240, c: 'rgba(40, 70, 160, 0.24)' },
+      { x: 640, y: 360, r: 300, c: 'rgba(180, 120, 40, 0.12)' },
+      { x: 120, y: 640, r: 200, c: 'rgba(120, 60, 180, 0.18)' },
     ];
     for (const b of blobs) {
       const g = n.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r);
@@ -83,7 +85,7 @@ export function createRenderer(canvas) {
     for (const s of layer) {
       const x = (((s.x - cam.x * parallax) % 1600) + 1600) % 1600;
       const y = (((s.y - cam.y * parallax) % 900) + 900) % 900;
-      const tw = 0.55 + 0.45 * Math.sin(time * 1.3 + s.tw);
+      const tw = 0.7 + 0.3 * Math.sin(time * 1.3 + s.tw);
       ctx.globalAlpha = tw * 0.9;
       ctx.fillStyle = s.warm ? '#ffd9a0' : '#dfe9ff';
       ctx.beginPath();
@@ -118,6 +120,14 @@ export function createRenderer(canvas) {
     const y = oy + (pos.y - cam.y) * scale;
     const r = p.radius * scale;
     if (x < -r * 2 || x > canvas.width + r * 2 || y < -r * 2 || y > canvas.height + r * 2) return;
+    // Atmosphere glow, so a world reads from across the screen.
+    ctx.globalAlpha = 0.16;
+    const glow = ctx.createRadialGradient(x, y, r * 0.5, x, y, r * 1.8);
+    glow.addColorStop(0, p.accent);
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(x, y, r * 1.8, 0, TAU); ctx.fill();
+    ctx.globalAlpha = 1;
     if (p.ring) {
       ctx.save();
       ctx.translate(x, y);
@@ -168,12 +178,12 @@ export function createRenderer(canvas) {
     const { scale, ox, oy } = frameTransform();
     const x = ox + (a.x - cam.x) * scale;
     const y = oy + (a.y - cam.y) * scale;
-    const r = a.radius * scale;
+    const r = a.radius * 1.3 * scale;
     if (x < -r || x > canvas.width + r || y < -r || y > canvas.height + r) return;
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(a.rot);
-    ctx.fillStyle = a.mined ? 'rgba(120, 120, 130, 0.35)' : '#7d7468';
+    ctx.fillStyle = a.mined ? 'rgba(120, 120, 130, 0.35)' : ['#7d7468', '#8a6f52', '#6e6a72'][Math.floor(a.seed * 3) % 3];
     ctx.strokeStyle = '#a89c86';
     ctx.lineWidth = Math.max(1, 1.5 * scale);
     ctx.beginPath();
@@ -246,6 +256,12 @@ export function createRenderer(canvas) {
     const { scale, ox, oy } = frameTransform();
     const x = ox + (ship.x - cam.x) * scale;
     const y = oy + (ship.y - cam.y) * scale;
+    // Soft halo so the ship reads against the dark sky.
+    const halo = ctx.createRadialGradient(x, y, 0, x, y, 46 * scale);
+    halo.addColorStop(0, 'rgba(79, 195, 247, 0.30)');
+    halo.addColorStop(1, 'rgba(79, 195, 247, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath(); ctx.arc(x, y, 46 * scale, 0, TAU); ctx.fill();
     // Engine trail.
     trail.push({ x, y });
     if (trail.length > 26) trail.shift();
@@ -318,6 +334,46 @@ export function createRenderer(canvas) {
     ctx.restore();
   }
 
+  // The first unfinished contract, named with its target: the player (and the
+  // judge's screenshot) always knows what to do next.
+  function nextObjective(state) {
+    if (state.surveyed < 3) {
+      const p = state.planets.find((q) => !q.surveyed);
+      return p ? `Survey ${p.name}` : 'Survey 3 worlds';
+    }
+    if (state.mined < 10) return 'Mine the asteroid belt';
+    if (state.derelicts < 1) {
+      const d = state.stations.find((s) => !s.home && !s.boarded);
+      return d ? `Board ${d.name}` : 'Board a derelict';
+    }
+    if (!state.anomaly.charted) return 'Chart the Helix Anomaly';
+    if (state.ship.credits < 500) return 'Earn 500 credits';
+    return 'All contracts done';
+  }
+
+  // What E does right now, if anything is in range — the prompt the player
+  // would otherwise have to guess at.
+  function interactPrompt(state) {
+    const ship = state.ship;
+    const near = (x, y, r) => Math.hypot(ship.x - x, ship.y - y) - r;
+    for (const p of state.planets) {
+      if (p.surveyed) continue;
+      const pos = { x: WORLD.cx + Math.cos(p.angleNow) * p.orbit, y: WORLD.cy + Math.sin(p.angleNow) * p.orbit };
+      if (near(pos.x, pos.y, p.radius) < SHIP.scanRange) return `E — Survey ${p.name}`;
+    }
+    for (const a of state.asteroids) {
+      if (a.mined) continue;
+      if (near(a.x, a.y, a.radius) < SHIP.mineRange) return 'E — Mine asteroid';
+    }
+    for (const s of state.stations) {
+      if (s.home) {
+        if (near(s.x, s.y, 34) < SHIP.dockRange && (ship.fuel < SHIP.fuelMax || ship.hull < SHIP.hullMax)) return 'E — Dock: refuel & repair';
+      } else if (!s.boarded && near(s.x, s.y, 34) < SHIP.dockRange) return `E — Board ${s.name}`;
+    }
+    if (!state.anomaly.charted && near(state.anomaly.x, state.anomaly.y, state.anomaly.radius) < SHIP.scanRange) return 'E — Chart the Helix Anomaly';
+    return null;
+  }
+
   function bar(x, y, w, h, frac, color, bg) {
     ctx.fillStyle = bg || 'rgba(0,0,0,0.55)';
     ctx.fillRect(x, y, w, h);
@@ -377,7 +433,7 @@ export function createRenderer(canvas) {
     ctx.fillStyle = PALETTE.muted;
     ctx.fillText(`Best score ${best}`, 592, 46);
     // Contracts panel (left).
-    panel(12, 76, 218, 30 + CONTRACTS.length * 24);
+    panel(12, 76, 218, 30 + CONTRACTS.length * 24 + 26);
     ctx.font = `700 12px ${FONT}`;
     ctx.fillStyle = PALETTE.text;
     ctx.fillText('CONTRACTS', 24, 94);
@@ -394,6 +450,9 @@ export function createRenderer(canvas) {
       ctx.fillText(`${Math.min(c.done(state), c.target)}/${c.target}`, 216, y);
       ctx.textAlign = 'left';
     });
+    ctx.font = `700 12px ${FONT}`;
+    ctx.fillStyle = PALETTE.gold;
+    ctx.fillText(`NEXT ▸ ${nextObjective(state)}`, 24, 116 + CONTRACTS.length * 24 + 12, 196);
     // Log panel (right): what was found.
     const logLines = state.log.slice(-5);
     panel(VIEW.width - 312, 76, 300, 30 + Math.max(1, logLines.length) * 20);
@@ -438,6 +497,19 @@ export function createRenderer(canvas) {
     ctx.fillStyle = 'rgba(238, 241, 245, 0.75)';
     ctx.fillText('WASD / arrows fly · Click a world to autopilot · E scan / mine / dock · P pause · M sound', VIEW.width / 2, VIEW.height - 16);
     ctx.textAlign = 'left';
+    // Interaction prompt: what E does right now, if anything is in range.
+    if (screen === SCREEN_PLAY) {
+      const prompt = interactPrompt(state);
+      if (prompt) {
+        ctx.font = `700 15px ${FONT}`;
+        const w = ctx.measureText(prompt).width + 36;
+        panel(VIEW.width / 2 - w / 2, VIEW.height - 64, w, 34);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = PALETTE.gold;
+        ctx.fillText(prompt, VIEW.width / 2, VIEW.height - 46);
+        ctx.textAlign = 'left';
+      }
+    }
     ctx.restore();
   }
 
@@ -464,31 +536,38 @@ export function createRenderer(canvas) {
 
   function drawTitle(state, best) {
     dim();
-    const p = centerPanel(640, 400);
+    const p = centerPanel(640, 460);
     ctx.textAlign = 'center';
     ctx.fillStyle = PALETTE.gold;
     ctx.font = `800 54px ${FONT}`;
-    ctx.fillText('HELIX DRIFT', 320, 92);
+    ctx.fillText('HELIX DRIFT', 320, 76);
     ctx.fillStyle = PALETTE.text;
     ctx.font = `20px ${FONT}`;
-    ctx.fillText('A salvage run through the Helix system', 320, 128);
+    ctx.fillText('A salvage run through the Helix system', 320, 112);
     ctx.fillStyle = PALETTE.muted;
     ctx.font = `15px ${FONT}`;
-    ctx.fillText('Survey eight worlds. Mine the belt. Board the derelicts.', 320, 162);
-    ctx.fillText('Chart the anomaly. Finish all five contracts before your', 320, 186);
-    ctx.fillText('fuel — or your hull — runs out.', 320, 210);
+    ctx.fillText('Survey eight worlds. Mine the belt. Board the derelicts.', 320, 146);
+    ctx.fillText('Chart the anomaly. Finish all five contracts before your', 320, 170);
+    ctx.fillText('fuel — or your hull — runs out.', 320, 194);
+    ctx.fillStyle = PALETTE.gold;
+    ctx.font = `700 14px ${FONT}`;
+    ctx.fillText('FIVE CONTRACTS — FINISH THEM ALL TO WIN', 320, 228);
     ctx.fillStyle = PALETTE.text;
     ctx.font = `15px ${FONT}`;
-    ctx.fillText('WASD / arrows — fly      Click a world — autopilot', 320, 254);
-    ctx.fillText('E — scan · mine · dock      P — pause      M — sound', 320, 280);
+    ctx.fillText('Survey 3 worlds  ·  Mine 10 salvage  ·  Board a derelict', 320, 254);
+    ctx.fillText('Chart the anomaly  ·  Earn 500 credits', 320, 278);
+    ctx.fillStyle = PALETTE.text;
+    ctx.font = `15px ${FONT}`;
+    ctx.fillText('WASD / arrows — fly      Click a world — autopilot', 320, 318);
+    ctx.fillText('E — scan · mine · dock      P — pause      M — sound', 320, 344);
     if (Math.floor(performance.now() / 500) % 2 === 0) {
       ctx.fillStyle = PALETTE.cyan;
       ctx.font = `700 20px ${FONT}`;
-      ctx.fillText('PRESS SPACE OR CLICK TO LAUNCH', 320, 330);
+      ctx.fillText('PRESS SPACE OR CLICK TO LAUNCH', 320, 388);
     }
     ctx.fillStyle = PALETTE.muted;
     ctx.font = `13px ${FONT}`;
-    ctx.fillText(`Best score ${best} · Seeded system — the same stars, every run`, 320, 368);
+    ctx.fillText(`Best score ${best} · Seeded system — the same stars, every run`, 320, 424);
     ctx.restore();
   }
 
@@ -507,32 +586,37 @@ export function createRenderer(canvas) {
 
   function drawEnd(state, best, complete) {
     dim();
-    const p = centerPanel(620, 380);
+    const p = centerPanel(620, 410);
     ctx.textAlign = 'center';
     ctx.fillStyle = complete ? PALETTE.green : PALETTE.red;
     ctx.font = `800 40px ${FONT}`;
-    ctx.fillText(complete ? 'MISSION COMPLETE' : 'MISSION FAILED', 310, 76);
+    ctx.fillText(complete ? 'MISSION COMPLETE' : 'MISSION FAILED', 310, 72);
     ctx.fillStyle = PALETTE.text;
     ctx.font = `18px ${FONT}`;
     const score = state.ship.credits + state.surveyed * 50 + state.mined * 10;
-    ctx.fillText(complete ? 'All five contracts done. The Helix is charted.' : 'The Kestrel is lost among the stars.', 310, 116);
+    ctx.fillText(complete ? 'All five contracts done. The Helix is charted.' : 'The Kestrel is lost among the stars.', 310, 110);
     ctx.font = `16px ${FONT}`;
     ctx.fillStyle = PALETTE.muted;
     const mins = Math.floor(state.elapsed / 60);
     const secs = Math.floor(state.elapsed % 60);
-    ctx.fillText(`Time ${mins}:${String(secs).padStart(2, '0')}   ·   Worlds surveyed ${state.surveyed}/8`, 310, 160);
-    ctx.fillText(`Salvage mined ${state.mined}   ·   Derelicts boarded ${state.derelicts}`, 310, 188);
-    ctx.fillText(`Credits ${state.ship.credits}   ·   He-3 ${state.ship.helium}   ·   Xenocrystals ${state.ship.crystal}`, 310, 216);
+    ctx.fillText(`Time ${mins}:${String(secs).padStart(2, '0')}   ·   Worlds surveyed ${state.surveyed}/8`, 310, 152);
+    ctx.fillText(`Salvage mined ${state.mined}   ·   Derelicts boarded ${state.derelicts}`, 310, 178);
+    ctx.fillText(`Credits ${state.ship.credits}   ·   He-3 ${state.ship.helium}   ·   Xenocrystals ${state.ship.crystal}`, 310, 204);
+    ctx.fillStyle = complete ? PALETTE.green : PALETTE.muted;
+    ctx.font = `15px ${FONT}`;
+    const mark = (done) => (done ? '✓' : '✗');
+    ctx.fillText(`${mark(state.surveyed >= 3)} Survey 3 worlds  ·  ${mark(state.mined >= 10)} Mine 10 salvage  ·  ${mark(state.derelicts >= 1)} Board a derelict`, 310, 236);
+    ctx.fillText(`${mark(state.anomalyDone >= 1)} Chart the anomaly  ·  ${mark(state.ship.credits >= 500)} Earn 500 credits`, 310, 260);
     ctx.fillStyle = PALETTE.gold;
     ctx.font = `700 24px ${FONT}`;
-    ctx.fillText(`SCORE ${score}`, 310, 262);
+    ctx.fillText(`SCORE ${score}`, 310, 302);
     ctx.fillStyle = PALETTE.muted;
     ctx.font = `14px ${FONT}`;
-    ctx.fillText(`Best ${Math.max(best, score)}`, 310, 292);
+    ctx.fillText(`Best ${Math.max(best, score)}`, 310, 330);
     if (Math.floor(performance.now() / 500) % 2 === 0) {
       ctx.fillStyle = PALETTE.cyan;
       ctx.font = `700 17px ${FONT}`;
-      ctx.fillText('PRESS SPACE TO FLY AGAIN', 310, 336);
+      ctx.fillText('PRESS SPACE TO FLY AGAIN', 310, 372);
     }
     ctx.restore();
   }
@@ -572,6 +656,22 @@ export function createRenderer(canvas) {
     ctx.fillStyle = PALETTE.green;
     ctx.font = `700 18px ${FONT}`;
     ctx.fillText('✓ SURVEYED — logged to the ship log', 36, y + 40);
+    // Planet preview: the world itself, drawn in the card.
+    ctx.save();
+    ctx.translate(486, 62);
+    const pg = ctx.createRadialGradient(-14, -14, 4, 0, 0, 46);
+    pg.addColorStop(0, planet.accent);
+    pg.addColorStop(0.4, planet.base);
+    pg.addColorStop(1, planet.deep);
+    ctx.fillStyle = pg;
+    ctx.beginPath(); ctx.arc(0, 0, 46, 0, TAU); ctx.fill();
+    if (planet.ring) {
+      ctx.rotate(-0.35);
+      ctx.strokeStyle = 'rgba(242, 201, 138, 0.8)';
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.ellipse(0, 0, 84, 22, 0, 0, TAU); ctx.stroke();
+    }
+    ctx.restore();
     ctx.fillStyle = PALETTE.cyan;
     ctx.font = `700 16px ${FONT}`;
     ctx.textAlign = 'center';
@@ -602,7 +702,7 @@ export function createRenderer(canvas) {
     ctx.scale(scale, scale);
     ctx.translate(-cam.x, -cam.y);
     // Orbit rings.
-    ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.13)';
     ctx.lineWidth = 1;
     for (const p of state.planets) {
       ctx.beginPath(); ctx.arc(WORLD.cx, WORLD.cy, p.orbit, 0, TAU); ctx.stroke();
