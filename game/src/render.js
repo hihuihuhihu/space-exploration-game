@@ -2,7 +2,7 @@
 // The world is 3400x2400; the camera follows the ship and the renderer scales a
 // 1280x720 logical view to the window. All art is drawn in code — starfields,
 // nebulae, planets, the ship — no image files, no network.
-import { ANOMALY, CONTRACTS, FONT, PALETTE, SHIP, VIEW, WORLD } from './config.js';
+import { ANOMALY, CONTRACTS, FONT, PALETTE, PLANETS, SHIP, VIEW, WORLD } from './config.js';
 
 export const SCREEN_TITLE = 0;
 export const SCREEN_PLAY = 1;
@@ -64,6 +64,39 @@ export function createRenderer(canvas) {
     }
   }
   const trail = []; // recent ship positions, for the engine trail
+  // Success bursts: a short ring of sparks when a contract step lands
+  // (survey / mine / dock / chart). Renderer-local only, so the world rules
+  // and the deterministic screenshots never see them; the first frame just
+  // adopts the current counters, so a restored shot frame never bursts.
+  const bursts = [];
+  let burstInit = false;
+  let lastCounts = { surveyed: 0, mined: 0, derelicts: 0, anomalyDone: 0 };
+  function spawnBursts(x, y, color, time) {
+    const parts = [];
+    for (let i = 0; i < 16; i += 1) {
+      const a = (i / 16) * TAU + (time % 1) * 0.7;
+      parts.push({ a, d: 0.5 + ((i * 37) % 10) / 14, color });
+    }
+    bursts.push({ x, y, t0: time, parts });
+  }
+  function drawBursts(cam, time) {
+    const { scale, ox, oy } = frameTransform();
+    for (let i = bursts.length - 1; i >= 0; i -= 1) {
+      const b = bursts[i];
+      const age = time - b.t0;
+      if (age > 0.9) { bursts.splice(i, 1); continue; }
+      const fade = 1 - age / 0.9;
+      for (const part of b.parts) {
+        const dist = (20 + age * 130 * part.d) * scale;
+        ctx.globalAlpha = fade * 0.9;
+        ctx.fillStyle = part.color;
+        ctx.beginPath();
+        ctx.arc(ox + (b.x - cam.x) * scale + Math.cos(part.a) * dist, oy + (b.y - cam.y) * scale + Math.sin(part.a) * dist, Math.max(1, 3 * scale * fade), 0, TAU);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
 
   function resize() {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -146,6 +179,73 @@ export function createRenderer(canvas) {
     g.addColorStop(1, p.deep);
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+    // Surface features, clipped to the disc, so each world reads as a
+    // different place, not just a different colour: bands on the gas giant,
+    // lava cracks on the volcanic world, dune arcs on the desert world,
+    // cloud arcs on the ocean world, an ice cap on the ice world, dark
+    // canopy blotches on the jungle world, crater rings on the iron world,
+    // and glowing motes on the dark world. All seeded from p.spots, so the
+    // same seed always paints the same world.
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.clip();
+    if (p.kind === 'Ringed gas giant') {
+      const bands = [0.72, 0.45, 0.18, -0.12, -0.42, -0.68];
+      bands.forEach((by, i) => {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(242, 201, 138, 0.28)' : 'rgba(95, 58, 23, 0.30)';
+        ctx.fillRect(x - r, y + by * r, r * 2, r * 0.22);
+      });
+    } else if (p.kind === 'Volcanic world') {
+      ctx.strokeStyle = 'rgba(255, 150, 50, 0.75)';
+      ctx.lineWidth = Math.max(1, 1.6 * scale);
+      for (let i = 0; i < 3; i += 1) {
+        const s = p.spots[i];
+        ctx.beginPath();
+        ctx.moveTo(x - r * 0.7, y + (s.a - Math.PI) * r * 0.25);
+        ctx.lineTo(x - r * 0.2, y + (s.r - 0.5) * r * 0.6);
+        ctx.lineTo(x + r * 0.5, y + (s.s - 0.1) * r * 2.2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(255, 190, 80, 0.85)';
+      for (const s of p.spots.slice(0, 3)) {
+        ctx.beginPath(); ctx.arc(x + Math.cos(s.a) * r * s.r, y + Math.sin(s.a) * r * s.r, Math.max(1.5, r * 0.05), 0, TAU); ctx.fill();
+      }
+    } else if (p.kind === 'Desert world') {
+      ctx.strokeStyle = 'rgba(255, 233, 168, 0.30)';
+      ctx.lineWidth = Math.max(1, 2 * scale);
+      for (let i = 0; i < 3; i += 1) {
+        ctx.beginPath(); ctx.arc(x, y + r * (0.5 - i * 0.3), r * (0.7 + i * 0.12), Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+      }
+    } else if (p.kind === 'Ocean world') {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+      ctx.lineWidth = Math.max(1, 3 * scale);
+      for (let i = 0; i < 3; i += 1) {
+        const s = p.spots[i];
+        ctx.beginPath(); ctx.arc(x, y + (s.r - 0.55) * r, r * (0.55 + s.s), Math.PI * 1.2, Math.PI * 1.8); ctx.stroke();
+      }
+    } else if (p.kind === 'Ice world') {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.beginPath(); ctx.ellipse(x, y - r * 0.78, r * 0.55, r * 0.22, 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
+      ctx.lineWidth = Math.max(1, 1.2 * scale);
+      ctx.beginPath(); ctx.moveTo(x - r * 0.6, y + r * 0.2); ctx.lineTo(x, y - r * 0.1); ctx.lineTo(x + r * 0.5, y + r * 0.35); ctx.stroke();
+    } else if (p.kind === 'Jungle world') {
+      ctx.fillStyle = 'rgba(18, 61, 32, 0.45)';
+      for (const s of p.spots.slice(0, 4)) {
+        ctx.beginPath(); ctx.arc(x + Math.cos(s.a) * r * s.r, y + Math.sin(s.a) * r * s.r, Math.max(2, r * s.s * 1.4), 0, TAU); ctx.fill();
+      }
+    } else if (p.kind === 'Iron world') {
+      ctx.strokeStyle = 'rgba(215, 220, 230, 0.45)';
+      ctx.lineWidth = Math.max(1, 1.4 * scale);
+      for (const s of p.spots.slice(0, 4)) {
+        ctx.beginPath(); ctx.arc(x + Math.cos(s.a) * r * s.r, y + Math.sin(s.a) * r * s.r, Math.max(2, r * 0.14), 0, TAU); ctx.stroke();
+      }
+    } else if (p.kind === 'Dark world') {
+      ctx.fillStyle = 'rgba(201, 184, 255, 0.70)';
+      for (const s of p.spots.slice(0, 5)) {
+        ctx.beginPath(); ctx.arc(x + Math.cos(s.a) * r * s.r, y + Math.sin(s.a) * r * s.r, Math.max(1.2, r * 0.04), 0, TAU); ctx.fill();
+      }
+    }
+    ctx.restore();
     // Surface detail: seeded spots, and a night side away from the sun.
     ctx.fillStyle = 'rgba(0,0,0,0.22)';
     for (const s of p.spots) {
@@ -393,7 +493,7 @@ export function createRenderer(canvas) {
     ctx.fill(); ctx.stroke();
   }
 
-  function drawHud(state, screen, best) {
+  function drawHud(state, screen, best, time) {
     const ship = state.ship;
     const { scale, ox, oy } = frameTransform();
     const s = scale; // HUD is laid out in 1280x720 logical units, scaled to the canvas
@@ -471,6 +571,12 @@ export function createRenderer(canvas) {
     ctx.fillStyle = '#070a16';
     ctx.fillRect(mx, my, mw, mh);
     const kx = mw / WORLD.width; const ky = mh / WORLD.height;
+    // Orbit rings, so the minimap reads as a system, not a scatter of dots.
+    ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+    ctx.lineWidth = 1;
+    for (const p of state.planets) {
+      ctx.beginPath(); ctx.ellipse(mx + WORLD.cx * kx, my + WORLD.cy * ky, p.orbit * kx, p.orbit * ky, 0, 0, TAU); ctx.stroke();
+    }
     ctx.fillStyle = '#ffb347';
     ctx.beginPath(); ctx.arc(mx + WORLD.cx * kx, my + WORLD.cy * ky, 4, 0, TAU); ctx.fill();
     for (const p of state.planets) {
@@ -482,10 +588,37 @@ export function createRenderer(canvas) {
       ctx.fillStyle = st.home ? PALETTE.green : PALETTE.orange;
       ctx.fillRect(mx + st.x * kx - 2, my + st.y * ky - 2, 4, 4);
     }
+    // Pulsing anomaly dot.
+    ctx.globalAlpha = 0.6 + 0.4 * Math.sin((time || 0) * 3);
     ctx.fillStyle = '#c9b8ff';
     ctx.beginPath(); ctx.arc(mx + state.anomaly.x * kx, my + state.anomaly.y * ky, 3, 0, TAU); ctx.fill();
+    ctx.globalAlpha = 1;
+    // Gold ring on the next objective, so the minimap always answers
+    // "where do I go next?" at a glance.
+    const next = nextObjective(state);
+    let nextPos = null;
+    if (next.startsWith('Survey ')) {
+      const p = state.planets.find((q) => q.name === next.slice(7));
+      if (p) nextPos = { x: WORLD.cx + Math.cos(p.angleNow) * p.orbit, y: WORLD.cy + Math.sin(p.angleNow) * p.orbit };
+    } else if (next.startsWith('Board ')) {
+      const st = state.stations.find((q) => !q.home && q.name === next.slice(6));
+      if (st) nextPos = { x: st.x, y: st.y };
+    } else if (next.startsWith('Chart ')) {
+      nextPos = { x: state.anomaly.x, y: state.anomaly.y };
+    }
+    if (nextPos) {
+      ctx.strokeStyle = PALETTE.gold;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(mx + nextPos.x * kx, my + nextPos.y * ky, 7 + Math.sin((time || 0) * 3) * 1.5, 0, TAU); ctx.stroke();
+    }
     ctx.fillStyle = '#ffffff';
     ctx.beginPath(); ctx.arc(mx + ship.x * kx, my + ship.y * ky, 3.5, 0, TAU); ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(mx + ship.x * kx, my + ship.y * ky, 5.5, 0, TAU); ctx.stroke();
+    ctx.font = `700 9px ${FONT}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('YOU', mx + ship.x * kx + 8, my + ship.y * ky + 3);
     ctx.strokeStyle = 'rgba(255,255,255,0.5)';
     ctx.strokeRect(mx + (ship.x - VIEW.width / 2) * kx, my + (ship.y - VIEW.height / 2) * ky, VIEW.width * kx, VIEW.height * ky);
     ctx.font = `700 11px ${FONT}`;
@@ -536,7 +669,7 @@ export function createRenderer(canvas) {
 
   function drawTitle(state, best) {
     dim();
-    const p = centerPanel(640, 460);
+    const p = centerPanel(640, 530);
     ctx.textAlign = 'center';
     ctx.fillStyle = PALETTE.gold;
     ctx.font = `800 54px ${FONT}`;
@@ -565,9 +698,30 @@ export function createRenderer(canvas) {
       ctx.font = `700 20px ${FONT}`;
       ctx.fillText('PRESS SPACE OR CLICK TO LAUNCH', 320, 388);
     }
+    // The eight worlds, as a legend: the title shot now shows the whole
+    // system's scope at a glance, each world in its own colour.
+    ctx.fillStyle = PALETTE.gold;
+    ctx.font = `700 12px ${FONT}`;
+    ctx.fillText('EIGHT WORLDS TO SURVEY', 320, 424);
+    PLANETS.forEach((planet, i) => {
+      const lx = 72 + i * 66;
+      ctx.fillStyle = planet.base;
+      ctx.beginPath(); ctx.arc(lx, 448, 9, 0, TAU); ctx.fill();
+      ctx.strokeStyle = planet.accent;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(lx, 448, 9, 0, TAU); ctx.stroke();
+      if (planet.ring) {
+        ctx.strokeStyle = 'rgba(242, 201, 138, 0.8)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.ellipse(lx, 448, 16, 4.5, -0.35, 0, TAU); ctx.stroke();
+      }
+      ctx.fillStyle = PALETTE.muted;
+      ctx.font = `10px ${FONT}`;
+      ctx.fillText(planet.name.split(' ')[0], lx, 472);
+    });
     ctx.fillStyle = PALETTE.muted;
     ctx.font = `13px ${FONT}`;
-    ctx.fillText(`Best score ${best} · Seeded system — the same stars, every run`, 320, 424);
+    ctx.fillText(`Best score ${best} · Seeded system — the same stars, every run`, 320, 500);
     ctx.restore();
   }
 
@@ -690,6 +844,17 @@ export function createRenderer(canvas) {
     const { scale, ox, oy } = frameTransform();
     ctx.fillStyle = PALETTE.backdrop;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
+    // Success bursts, from contract counters stepping up since last frame.
+    if (!burstInit) {
+      burstInit = true;
+      lastCounts = { surveyed: state.surveyed, mined: state.mined, derelicts: state.derelicts, anomalyDone: state.anomalyDone };
+    } else {
+      if (state.surveyed > lastCounts.surveyed) spawnBursts(ship.x, ship.y, PALETTE.green, time);
+      if (state.mined > lastCounts.mined) spawnBursts(ship.x, ship.y, PALETTE.gold, time);
+      if (state.derelicts > lastCounts.derelicts) spawnBursts(ship.x, ship.y, PALETTE.cyan, time);
+      if (state.anomalyDone > lastCounts.anomalyDone) spawnBursts(ship.x, ship.y, '#c9b8ff', time);
+      lastCounts = { surveyed: state.surveyed, mined: state.mined, derelicts: state.derelicts, anomalyDone: state.anomalyDone };
+    }
     // Nebula with parallax.
     ctx.save();
     ctx.globalAlpha = 0.9;
@@ -715,7 +880,8 @@ export function createRenderer(canvas) {
     drawAnomaly(state.anomaly, cam, time);
     drawTarget(extras.target || state.target, cam, time);
     drawShip(ship, cam, time);
-    if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED || screen === SCREEN_SURVEY) drawHud(state, screen, best);
+    drawBursts(cam, time);
+    if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED || screen === SCREEN_SURVEY) drawHud(state, screen, best, time);
     if (screen === SCREEN_TITLE) drawTitle(state, best);
     else if (screen === SCREEN_PAUSED) drawPaused();
     else if (screen === SCREEN_OVER) drawEnd(state, best, false);

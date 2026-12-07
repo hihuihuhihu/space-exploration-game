@@ -8,6 +8,8 @@
 
 v2 polish: richer sky (denser stars, stronger nebulae, glowing worlds), the contracts listed on the title screen, a planet preview in the survey card, a contracts checklist on the mission-complete screen, and a play screenshot picked as the richest frame of real autopilot play. The world, seed and rules are unchanged from v1 — still completable in about 80–90 seconds of autopilot play.
 
+v3 polish: every world now has its own surface — bands on the ringed gas giant, lava cracks on the volcanic world, dune arcs, cloud arcs, an ice cap, jungle blotches, crater rings, glowing motes on the dark world — plus a spark burst when a survey, mine, dock or chart lands, a minimap with orbit rings and a gold ring on the next objective, and an eight-worlds legend on the title screen. World, seed and rules are unchanged from v2.
+
 ## Run it
 
 ```sh
