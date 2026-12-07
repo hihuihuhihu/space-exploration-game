@@ -60,7 +60,7 @@ export const ASTEROIDS = { count: 42, beltInner: 520, beltOuter: 900, minR: 7, m
 
 export const PALETTE = {
   backdrop: '#05060f',
-  panel: 'rgba(10, 16, 32, 0.82)',
+  panel: '#0a1020', // opaque: a bright world object must never show through a HUD panel (v3 survey-shot defect)
   panelEdge: '#2c3d63',
   text: '#eef1f5',
   muted: '#93a1bd',

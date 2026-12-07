@@ -120,9 +120,10 @@ function frameRichness(s) {
   for (const a of s.asteroids) if (!a.mined && inView(a.x, a.y, a.radius)) rocks += 1;
   score += Math.min(3, rocks * 0.2);
   score += s.surveyed * 0.5 + Math.min(2, s.mined * 0.2) + Math.min(2, s.ship.credits / 400);
-  // A frame right after a discovery reads better than one right after a hit.
+  // A frame right after a discovery reads better than one right after a hit
+  // — and it is the frame whose success burst the renderer replays (v4).
   const lastLog = s.log[s.log.length - 1] || '';
-  if (lastLog.startsWith('Surveyed') || lastLog.startsWith('Boarded') || lastLog.startsWith('Charted')) score += 1.5;
+  if (lastLog.startsWith('Surveyed') || lastLog.startsWith('Boarded') || lastLog.startsWith('Charted') || lastLog.startsWith('Mined')) score += 1.5;
   if (lastLog.startsWith('Hull hit')) score -= 1.5;
   return score;
 }

@@ -66,8 +66,11 @@ export function createRenderer(canvas) {
   const trail = []; // recent ship positions, for the engine trail
   // Success bursts: a short ring of sparks when a contract step lands
   // (survey / mine / dock / chart). Renderer-local only, so the world rules
-  // and the deterministic screenshots never see them; the first frame just
-  // adopts the current counters, so a restored shot frame never bursts.
+  // and the deterministic screenshots never see them. On the first frame,
+  // the counters are adopted — except for a staged play shot whose last log
+  // line is a fresh discovery, which replays that one burst at the ship so
+  // the still can show it (v4). A live game always starts on the title
+  // screen with an empty log, so this never fires there.
   const bursts = [];
   let burstInit = false;
   let lastCounts = { surveyed: 0, mined: 0, derelicts: 0, anomalyDone: 0 };
@@ -264,14 +267,18 @@ export function createRenderer(canvas) {
     ctx.fillStyle = night;
     ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
     ctx.restore();
-    // Label.
+    // Label, clamped inside the canvas: a planet near the viewport edge
+    // used to have its name clipped off-screen (v3 shot defect).
     ctx.font = `600 ${Math.max(11, 13 * scale)}px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.fillStyle = p.surveyed ? PALETTE.green : '#ffffff';
-    ctx.fillText(p.surveyed ? `${p.name} ✓` : p.name, x, y + r + 18 * scale);
+    const nameText = p.surveyed ? `${p.name} ✓` : p.name;
+    const nameX = clamp(x, ctx.measureText(nameText).width / 2 + 8, canvas.width - ctx.measureText(nameText).width / 2 - 8);
+    ctx.fillText(nameText, nameX, y + r + 18 * scale);
     ctx.font = `${Math.max(10, 11 * scale)}px ${FONT}`;
     ctx.fillStyle = PALETTE.muted;
-    ctx.fillText(p.kind, x, y + r + 33 * scale);
+    const kindX = clamp(x, ctx.measureText(p.kind).width / 2 + 8, canvas.width - ctx.measureText(p.kind).width / 2 - 8);
+    ctx.fillText(p.kind, kindX, y + r + 33 * scale);
   }
 
   function drawAsteroid(a, cam, time) {
@@ -322,7 +329,9 @@ export function createRenderer(canvas) {
     ctx.font = `600 ${Math.max(11, 12 * scale)}px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.fillStyle = s.boarded ? PALETTE.green : '#ffffff';
-    ctx.fillText(s.boarded ? `${s.name} ✓` : s.name, x, y + 34 * scale);
+    const stText = s.boarded ? `${s.name} ✓` : s.name;
+    const stX = clamp(x, ctx.measureText(stText).width / 2 + 8, canvas.width - ctx.measureText(stText).width / 2 - 8);
+    ctx.fillText(stText, stX, y + 34 * scale);
   }
 
   function drawAnomaly(anomaly, cam, time) {
@@ -349,7 +358,9 @@ export function createRenderer(canvas) {
     ctx.font = `600 ${Math.max(11, 12 * scale)}px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.fillStyle = anomaly.charted ? PALETTE.green : '#d9c8ff';
-    ctx.fillText(anomaly.charted ? `${anomaly.name} ✓` : anomaly.name, x, y + r + 20 * scale);
+    const anText = anomaly.charted ? `${anomaly.name} ✓` : anomaly.name;
+    const anX = clamp(x, ctx.measureText(anText).width / 2 + 8, canvas.width - ctx.measureText(anText).width / 2 - 8);
+    ctx.fillText(anText, anX, y + r + 20 * scale);
   }
 
   function drawShip(ship, cam, time) {
@@ -500,8 +511,12 @@ export function createRenderer(canvas) {
     ctx.save();
     ctx.translate(ox, oy);
     ctx.scale(s, s);
-    // Top bar.
-    panel(12, 10, 560, 54);
+    // Top bar, extended up to the canvas top edge: a world object at the
+    // viewport's top edge (the home station in the survey shot) used to
+    // peek out above the bar even once the panel went opaque (v4). The
+    // logical y of the canvas top is -oy / s, so the bar's bottom stays
+    // at 64 while its top sits flush with the screen edge.
+    panel(12, -oy / s, 560, 64 + oy / s);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.font = `700 13px ${FONT}`;
@@ -847,6 +862,14 @@ export function createRenderer(canvas) {
     // Success bursts, from contract counters stepping up since last frame.
     if (!burstInit) {
       burstInit = true;
+      // Staged play shot ending on a fresh discovery: replay that burst once.
+      if (screen === SCREEN_PLAY) {
+        const lastLog = state.log[state.log.length - 1] || '';
+        if (lastLog.startsWith('Surveyed')) spawnBursts(ship.x, ship.y, PALETTE.green, time);
+        else if (lastLog.startsWith('Mined')) spawnBursts(ship.x, ship.y, PALETTE.gold, time);
+        else if (lastLog.startsWith('Boarded')) spawnBursts(ship.x, ship.y, PALETTE.cyan, time);
+        else if (lastLog.startsWith('Charted')) spawnBursts(ship.x, ship.y, '#c9b8ff', time);
+      }
       lastCounts = { surveyed: state.surveyed, mined: state.mined, derelicts: state.derelicts, anomalyDone: state.anomalyDone };
     } else {
       if (state.surveyed > lastCounts.surveyed) spawnBursts(ship.x, ship.y, PALETTE.green, time);
